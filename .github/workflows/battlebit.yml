@@ -1,0 +1,50 @@
+name: BattleBit macOS kit
+on:
+  push:
+    branches: [battlebit-build]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: battlebit-kit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  assemble:
+    if: github.repository == 'defcatcher/Obelisk' && github.ref == 'refs/heads/battlebit-build'
+    runs-on: macos-26
+    timeout-minutes: 150
+    env:
+      B: experimental/battlebit
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      JOBS: '3'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Fetch pinned fork revisions and FEX
+        run: bash "$B/build.sh" checkout
+      - name: Install build tools
+        run: |
+          brew install bison ninja llvm lld mingw-w64
+          command -v cmake || brew install cmake
+      - name: Rebuild i386 LKD and FEX host
+        run: bash "$B/build.sh" host
+      - name: Verify Debian inputs and cross-build Wine
+        run: bash "$B/build.sh" wine
+      - name: Stage and test the combined runtime
+        run: bash "$B/build.sh" test
+      - name: Package signed upstream app and runtime overlay
+        run: bash "$B/build.sh" package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Obelisk-BattleBit-arm64-${{ github.run_number }}
+          path: |
+            dist/Obelisk-BattleBit.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - name: Show failed compiler or test output
+        if: failure()
+        run: find "$RUNNER_TEMP/bb/stage3" -name '*.log' -type f -exec tail -n 20 {} \; || true
