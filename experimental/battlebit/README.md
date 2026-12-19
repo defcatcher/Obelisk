@@ -29,3 +29,11 @@ The working local runtime reached the menu, training range and an online server.
 Earlier local runs passed 15 grouped i386 checks including getrusage (19/19) and FS_IOC_GETFLAGS (9/9), 16 Wine checks and 26 stage 4 checks. The optional library probe found 33/34, with libodbc.so missing. The baseline check suite had 45 passes and two known failures, test_fs_glibc and test_procfs_self.
 
 The fork patches also include a long-comment parser fix and regression case absent from the live binaries. The isolated C selector passed six cases. The staging script was exercised with the earlier working payload. The patched launch.sh passed three DXGI cases on that staged runtime. The full suite and multiplayer have not been rerun against a clean build of all four branches.
+
+## Downloadable Apple Silicon kit
+
+On the defcatcher/Obelisk fork, push to battlebit-build to run [BattleBit macOS kit](https://github.com/defcatcher/Obelisk/actions/workflows/battlebit.yml). Download the artifact from a successful run within 30 days. Extract it, verify the inner ZIP with `shasum -a 256 -c SHA256SUMS`, then extract that ZIP and follow [the installer instructions](bundle/README.md).
+
+The workflow rebuilds LKD, the FEX host, Wine i386 Unix components and x86_64 ntdll. It applies the Voile staging script to the official runtime for testing. The kit ships the original signed app DMG plus the overlay. The wrappers supply per-title DXMT and environment settings without recompiling the GUI or editing the Wine prefix. It does not sign a new app or publish a GitHub Release.
+
+To update a component, review and replace the relevant checkout SHA in build.sh and push the change to battlebit-build. Changes in sibling repositories alone do not start or modify the build. See debian.lock for the Debian snapshot input digests. The kit includes component notices and source references in licenses/.
