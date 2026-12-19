@@ -180,9 +180,16 @@ if [ "$graphics" = d3dmetal ]; then
         "$server/bin/virgl_test_server" --no-virgl --no-fork --socket-path "$sockets/vtest.sock" &
 else
     dxmt="$runtime/graphics/dxmt-native.framework/Versions/A/dxmt-native"
-    RENDER_SERVER_EXEC_PATH="$render" NPT_BACKEND=dxmt \
-        NPT_D3D11_LIBRARY_PATH="$dxmt" NPT_DXGI_LIBRARY_PATH="$dxmt" NPT_D3D12_LIBRARY_PATH="$dxmt" \
-        "$runtime/graphics/bin/virgl_test_server" --no-virgl --no-fork --socket-path "$sockets/vtest.sock" &
+    (
+        # BattleBit starts a server when Unity reports a zero graphics device ID on Apple Silicon.
+        # DXMT reads its configuration in the host render process. Preserve explicit user settings.
+        if [ "${OBELISK_APP_NAME:-}" = "BattleBit Remastered" ] && [ -z "${DXMT_CONFIG:-}" ]; then
+            export DXMT_CONFIG="dxgi.customDeviceId = 0001"
+        fi
+        export RENDER_SERVER_EXEC_PATH="$render" NPT_BACKEND=dxmt \
+            NPT_D3D11_LIBRARY_PATH="$dxmt" NPT_DXGI_LIBRARY_PATH="$dxmt" NPT_D3D12_LIBRARY_PATH="$dxmt"
+        exec "$runtime/graphics/bin/virgl_test_server" --no-virgl --no-fork --socket-path "$sockets/vtest.sock"
+    ) &
 fi
 helpers+=($!)
 # The input service gives the Mac's gamepads to Wine's Obelisk bus. A runtime without it starts the game without
