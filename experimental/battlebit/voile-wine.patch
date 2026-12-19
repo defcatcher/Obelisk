@@ -1,0 +1,149 @@
+diff --git a/dlls/ntdll/unix/env.c b/dlls/ntdll/unix/env.c
+index a0c6bf9af07d689af1c12a0cdceacb0801c7f0c6..b80e7112035285e2ae3e2a0fd95ca89ccf756851 100644
+--- a/dlls/ntdll/unix/env.c
++++ b/dlls/ntdll/unix/env.c
+@@ -1929,15 +1929,21 @@ static RTL_USER_PROCESS_PARAMETERS *build_initial_params( void **module )
+ 
+     if (NT_SUCCESS(status))
+     {
+-        char *loader;
++        char *loader, *path;
++        int len = nt_name.Length / sizeof(WCHAR);
+ 
+         if (main_image_info.ImageCharacteristics & IMAGE_FILE_DLL) status = STATUS_INVALID_IMAGE_FORMAT;
+         /* if we have to use a different loader, fall back to start.exe */
+-        if ((loader = get_alternate_wineloader( main_image_info.Machine )))
++        if ((path = malloc( len * 3 + 1 )))
++        {
++            path[ntdll_wcstoumbs( nt_name.Buffer, len, path, len * 3, FALSE )] = 0;
++        }
++        if ((loader = get_alternate_wineloader( main_image_info.Machine, path )))
+         {
+             free( loader );
+             status = STATUS_INVALID_IMAGE_FORMAT;
+         }
++        free( path );
+     }
+ 
+     if (status)  /* try launching it through start.exe */
+diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
+index 6bbd0c462251631b4b4eb84f0a32b2a71be54635..f098902e39bbad943cf4d01cfbefece678041e73 100644
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -32,6 +32,7 @@
+ #include <signal.h>
+ #include <spawn.h>
+ #include <string.h>
++#include <strings.h>
+ #include <stdlib.h>
+ #include <sys/types.h>
+ #include <sys/stat.h>
+@@ -510,10 +511,50 @@ static void init_paths(void)
+ }
+ 
+ 
++/* Voile: a real 32-bit process is only for the programs named in <dll_dir>/wine32-programs, one exe name per
++ * line ("#" starts a comment line), compared without regard to case. No file, or no name in it: no program, and
++ * every 32-bit one runs under new Wow64 as if there were no i386-unix directory. */
++static BOOL is_wine32_program( const char *image_path )
++{
++    const char *name, *p;
++    char *list, line[512];
++    BOOL ret = FALSE;
++    size_t len;
++    FILE *file;
++
++    if (!image_path || !dll_dir) return FALSE;
++    name = image_path;
++    for (p = image_path; *p; p++) if (*p == '/' || *p == '\\') name = p + 1;
++
++    if (asprintf( &list, "%s/wine32-programs", dll_dir ) < 0) return FALSE;
++    if ((file = fopen( list, "r" )))
++    {
++        while (!ret && fgets( line, sizeof(line), file ))
++        {
++            /* Never interpret the tail of an overlong comment as another program. */
++            if (!strchr( line, '\n' ) && !feof( file ))
++            {
++                int ch;
++                while ((ch = fgetc( file )) != EOF && ch != '\n') {}
++                continue;
++            }
++            len = strcspn( line, "\r\n" );
++            while (len && (line[len - 1] == ' ' || line[len - 1] == '\t')) len--;
++            line[len] = 0;
++            ret = len && line[0] != '#' && !strcasecmp( line, name );
++        }
++        fclose( file );
++    }
++    free( list );
++    return ret;
++}
++
+ /***********************************************************************
+  *           get_alternate_wineloader
++ *
++ * image_path is the Windows or unix path of the program to run; only its file name counts.
+  */
+-char *get_alternate_wineloader( WORD machine )
++char *get_alternate_wineloader( WORD machine, const char *image_path )
+ {
+     const char *arch;
+     BOOL force_wow64 = (arch = getenv( "WINEARCH" )) && !strcmp( arch, "wow64" );
+@@ -523,10 +564,13 @@ char *get_alternate_wineloader( WORD machine )
+     {
+         if (force_wow64) return NULL;
+         if (machine != get_alt_machine( current_machine )) return NULL;
++        if (!build_dir && !is_wine32_program( image_path )) return NULL;
+     }
+     else
+     {
+-        if (!force_wow64 && machine == current_machine) return NULL;
++        /* a 32-bit program that is not listed goes to the 64-bit loader, whoever starts it */
++        if (!force_wow64 && machine == current_machine && (build_dir || is_wine32_program( image_path )))
++            return NULL;
+         machine = get_alt_machine( current_machine );
+     }
+ 
+@@ -736,7 +780,7 @@ static NTSTATUS loader_exec( char **argv, WORD machine, const char *image_path )
+ 
+     putenv( noexec );
+ 
+-    if (((argv[1] = get_alternate_wineloader( machine )))) preloader_exec( argv, image_path );
++    if (((argv[1] = get_alternate_wineloader( machine, image_path )))) preloader_exec( argv, image_path );
+ 
+ #if defined(__APPLE__) && !defined(HAVE_WINE_PRELOADER)
+     game_bundle_exec( argv, image_path );
+diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
+index f4c232c797f684255d67397f733408dd63404920..6c055b97ba676cf6430906f5ad814b353a059f58 100644
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -215,7 +215,7 @@ extern void init_startup_info(void);
+ extern void *create_startup_info( const UNICODE_STRING *nt_image, ULONG process_flags,
+                                   const RTL_USER_PROCESS_PARAMETERS *params,
+                                   const struct pe_image_info *pe_info, DWORD *info_size );
+-extern char *get_alternate_wineloader( WORD machine );
++extern char *get_alternate_wineloader( WORD machine, const char *image_path );
+ extern NTSTATUS exec_wineloader( char **argv, int socketfd, const struct pe_image_info *pe_info, const char *image_path );
+ extern NTSTATUS load_builtin( const struct pe_image_info *image_info, UNICODE_STRING *nt_name,
+                               ANSI_STRING *exp_name, USHORT machine, SECTION_IMAGE_INFORMATION *info,
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index 349f7b82a6856d7bf8ee32dc2b8d8b952206f1c3..8f11082fbb49cceff87e30f477785aebf685e135 100644
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -174,10 +174,12 @@ static const UINT page_shift = 12;
+ static const UINT_PTR page_mask = 0xfff;
+ static const UINT_PTR granularity_mask = 0xffff;
+ 
+-/* Obelisk: an x86-64 Linux guest under FEXCore/LKD sees 4 KiB pages, but the hardware page is 16 KiB and its
++/* Obelisk: an x86 Linux guest under FEXCore/LKD sees 4 KiB pages, but the hardware page is 16 KiB and its
+  * protection is the union of its 4 KiB pages. WINE_HOST_PAGE_SIZE=16384 makes Wine use its large host page code
+- * (written for 16 KiB arm64 kernels) for guard pages, stacks, write watches and file mappings. */
+-#if defined(__aarch64__) || (defined(__x86_64__) && defined(__linux__))
++ * (written for 16 KiB arm64 kernels) for guard pages, stacks, write watches and file mappings. The 32-bit part of an
++ * old-style Wow64 build needs it too: without it read-only views of wineserver's shared objects are MAP_PRIVATE,
++ * which under LKD is a snapshot. */
++#if defined(__aarch64__) || ((defined(__x86_64__) || defined(__i386__)) && defined(__linux__))
+ #define WINE_VARIABLE_HOST_PAGE
+ #endif
+ 

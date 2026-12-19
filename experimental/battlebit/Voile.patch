@@ -1,0 +1,40 @@
+diff --git a/scripts/stage-i386.sh b/scripts/stage-i386.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..dcf394d3bdbd6c8864735d0a3f28b6d498eb4056
+--- /dev/null
++++ b/scripts/stage-i386.sh
+@@ -0,0 +1,34 @@
++#!/bin/bash
++# macOS. Create a separate runtime from a trusted stage4-payload and a stock Voile tree.
++set -euo pipefail
++if [ "$#" -ne 3 ]; then
++    echo "usage: $0 STOCK_RUNTIME STAGE4_PAYLOAD NEW_RUNTIME" >&2
++    exit 2
++fi
++stock=$(cd "$1" && pwd -P)
++payload=$(cd "$2" && pwd -P)
++dest=$(cd "$(dirname "$3")" && pwd -P)/$(basename "$3")
++case "$dest/" in "$stock/"*|"$payload/"*) exit 2 ;; esac
++[ ! -e "$dest" ] && [ ! -L "$dest" ] || exit 2
++[ -x "$stock/linux/wine/lib/wine/x86_64-unix/wine64" ]
++[ ! -e "$stock/linux/wine/lib/wine/i386-unix" ]
++[ -x "$payload/i386-unix/wine" ]
++[ -x "$payload/i386-root/usr/lib/ld-linux.so.2" ]
++(cd "$payload" && shasum -a 256 -c SHA256SUMS >/dev/null)
++mkdir "$dest"
++cp -cpR "$stock/." "$dest/"
++linux="$dest/linux"
++dll="$linux/wine/lib/wine"
++cp -p "$payload/fexdarwin-run" "$linux/engine/"
++cp -p "$payload/ntdll.so" "$dll/x86_64-unix/"
++cp -pR "$payload/i386-unix" "$dll/"
++cp -pR "$payload/i386-root/usr/lib/i386-linux-gnu" "$linux/root/usr/lib/"
++cp -P "$payload/i386-root/usr/lib/ld-linux.so.2" "$linux/root/usr/lib/"
++# Keep native i386 opt-in and leave the normal wine entry point alone.
++: > "$dll/wine32-programs"
++for loader in wine64 wine64-preloader; do
++    ln -s "../lib/wine/x86_64-unix/$loader" "$linux/wine/bin/$loader"
++    ln -s "../x86_64-unix/$loader" "$dll/i386-unix/$loader"
++    test -x "$linux/wine/bin/$loader"
++    test -x "$dll/i386-unix/$loader"
++done
